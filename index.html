@@ -103,13 +103,16 @@ a{color:#7fe0d5}
     <div class="seg" id="modeSeg"><button type="button" data-v="gust">Gust</button><button type="button" data-v="mean">Mean</button><button type="button" data-v="ratio">Speed-up</button></div>
     <label class="l">Background</label>
     <div class="seg" id="bgSeg"><button type="button" data-v="sat">Satellite</button><button type="button" data-v="plain">Plain</button></div>
+    <label class="l">Buildings</label>
+    <div class="seg" id="bldSeg"><button type="button" data-v="3d">3D</button><button type="button" data-v="flat">Flat, to see the streets</button></div>
     <label class="l">Go to</label>
     <div class="seg" id="goSeg"><button type="button" data-v="all">All</button><button type="button" data-v="male">Malé</button><button type="button" data-v="bridge">Bridge</button><button type="button" data-v="hwy">Highway</button><button type="button" data-v="hul">Hulhumalé</button></div>
 
     <h2>Limitations</h2>
     <ul class="small mute" style="padding-left:18px;margin:0">
-      <li>It's a 2D street-level slice. Hulhumalé's buildings are solid walls, so channelling between blocks is overstated and wakes run long.</li>
-      <li>OpenStreetMap has only part of Malé's buildings. Malé is modelled as blocks between its mapped roads, lanes and open spaces. The blocks let some air through, standing in for air passing over the roofs, so the whole island doesn't act as one 2 km wall. Lanes are widened to at least 4.5 m.</li>
+      <li>It's a 2D street-level slice. Hulhumalé's buildings are solid walls.</li>
+      <li>One street-level layer can't let air go over roofs, so each open cell swaps air with an assumed wind above the roofs (80% of the open-sea wind), and open water with the open-sea wind. That lets air drop into streets and stops the whole island acting as one wall. The over-roof wind itself isn't simulated.</li>
+      <li>OpenStreetMap has only part of Malé's buildings. Malé is modelled as near-solid blocks between its mapped roads, lanes and open spaces, with lanes widened to at least 4.5 m.</li>
       <li>Tall towers drag faster wind down to street level. This isn't modelled.</li>
       <li>The weather models see this area as a grid cell 9–25 km wide. They miss local squalls and thunderstorm gusts.</li>
     </ul>
@@ -132,9 +135,9 @@ const dec=a=>{const o=[];let x=0,y=0;for(let i=0;i<a.length;i+=2){x+=a[i];y+=a[i
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MODELS=[['median','All models: median'],['ecmwf_ifs025','ECMWF IFS'],['gfs_seamless','NOAA GFS'],['icon_seamless','DWD ICON'],['gem_seamless','Canada GEM'],['jma_seamless','JMA'],['meteofrance_seamless','Météo-France'],['ukmo_seamless','UK Met Office'],['cma_grapes_global','CMA GRAPES']];
 const UNITS={kmh:[3.6,'km/h'],kn:[1.943844,'kn'],mph:[2.236936,'mph']};
-const st={hour:0,model:'median',mode:'gust',unit:'kmh',bg:'sat'};
-try{const s=JSON.parse(localStorage.getItem('mlewind2')||'{}');for(const k of ['unit','mode','model','bg'])if(s[k])st[k]=s[k]}catch(e){}
-const save=()=>{try{localStorage.setItem('mlewind2',JSON.stringify({unit:st.unit,mode:st.mode,model:st.model,bg:st.bg}))}catch(e){}};
+const st={hour:0,model:'median',mode:'gust',unit:'kmh',bg:'sat',bld:'3d'};
+try{const s=JSON.parse(localStorage.getItem('mlewind2')||'{}');for(const k of ['unit','mode','model','bg','bld'])if(s[k])st[k]=s[k]}catch(e){}
+const save=()=>{try{localStorage.setItem('mlewind2',JSON.stringify({unit:st.unit,mode:st.mode,model:st.model,bg:st.bg,bld:st.bld}))}catch(e){}};
 const fmt=ms=>ms==null||isNaN(ms)?'–':(ms*UNITS[st.unit][0]).toFixed(0);
 const fu=ms=>fmt(ms)+' '+UNITS[st.unit][1];
 const DIRS=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
@@ -178,8 +181,8 @@ const C={segs:[],stretches:[]};{let dist=0,bl=0;const be=RAW.corridor.bridgeEnd;
 // ---------- solver domains ----------
 const U0=0.1;
 const DOM=[
- {key:'male',name:'Malé',x0:-3200,y0:-4550,x1:-150,y1:-1760,dx:3.5,por:.06,kb:.45},
- {key:'hul',name:'Hulhulé and Hulhumalé',x0:-500,y0:-3700,x1:3500,y1:4450,dx:6,por:1,kb:0}];
+ {key:'male',name:'Malé',x0:-3200,y0:-4550,x1:-150,y1:-1760,dx:3.5,por:window.__WINDPOR??.35,kb:window.__WINDKB??.15,ct:.8,bs:.02},
+ {key:'hul',name:'Hulhulé and Hulhumalé',x0:-500,y0:-3700,x1:3500,y1:4450,dx:6,por:1,kb:0,ct:.8,bs:.02}];
 const TK=window.__WINDTEST||1;for(const d of DOM){d.dx*=TK;d.nx=Math.ceil((d.x1-d.x0)/d.dx);d.ny=Math.ceil((d.y1-d.y0)/d.dx)}
 function rasterize(d){
   const c=document.createElement('canvas');c.width=d.nx;c.height=d.ny;const x=c.getContext('2d',{willReadFrequently:true});
@@ -206,7 +209,7 @@ in vec2 p;void main(){gl_Position=vec4(p,0,1);}`;
 const HEAD=`#version 300 es
 precision highp float;precision highp int;precision highp sampler2D;
 `;
-const STEP=HEAD+`uniform sampler2D T0,T1,T2,M;uniform vec2 U;uniform float tau0,cs,spw,init,por,kb;uniform ivec2 N;
+const STEP=HEAD+`uniform sampler2D T0,T1,T2,M;uniform vec2 U;uniform float tau0,cs,spw,init,por,kb,ct,bs,bw;uniform ivec2 N;
 layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;layout(location=2) out vec4 o2;
 const ivec2 E[9]=ivec2[9](ivec2(0,0),ivec2(1,0),ivec2(0,1),ivec2(-1,0),ivec2(0,-1),ivec2(1,1),ivec2(-1,1),ivec2(-1,-1),ivec2(1,-1));
 const float W[9]=float[9](4./9.,1./9.,1./9.,1./9.,1./9.,1./36.,1./36.,1./36.,1./36.);
@@ -229,14 +232,17 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy);float f[9];bool sp=solid(p);
   else f[i]=getf(q,i);}
  float r=0.;vec2 u=vec2(0);for(int i=0;i<9;i++){r+=f[i];u+=f[i]*vec2(E[i]);}u/=r;
  if(!(r>.3&&r<3.)||length(u)>.35){r=1.;u=U;for(int i=0;i<9;i++)f[i]=feq(i,1.,U);}
- vec2 uc=u;if(sp)u=mix(u,kb*U,por);   // porous blocks: drag towards a weak over-the-roofs flow
+ vec2 uc=u;if(sp)u=mix(u,kb*U,por);   // blocks: near-solid, with a weak leak standing in for air over the roofs
+ // exchange with the layer above: streets and open ground swap air (mass and momentum) with the wind over the roofs,
+ // open water with the open-sea wind, so air can drop into enclosed spaces and wakes and side jets die away as in 3D
+ bool lnd=texelFetch(M,p,0).g>.5;float ex=sp?0.:lnd?bs:bw;vec2 ua=lnd?ct*U:U;
  float fe[9];float pxx=0.,pyy=0.,pxy=0.;
  for(int i=0;i<9;i++){fe[i]=feq(i,r,u);float e=f[i]-feq(i,r,uc);vec2 c=vec2(E[i]);pxx+=c.x*c.x*e;pyy+=c.y*c.y*e;pxy+=c.x*c.y*e;}
  float Q=sqrt(pxx*pxx+pyy*pyy+2.*pxy*pxy);
  float tau=.5*(tau0+sqrt(tau0*tau0+25.46*cs*cs*Q/r));   // Smagorinsky eddy viscosity
  float sg=clamp(1.-float(dd)/spw,0.,1.);sg=sg*sg*.25;
  vec2 ut=inflow?U:uc;
- for(int i=0;i<9;i++){f[i]-=(f[i]-fe[i])/tau;f[i]=mix(f[i],feq(i,1.,ut),sg);}
+ for(int i=0;i<9;i++){f[i]-=(f[i]-fe[i])/tau;f[i]=mix(f[i],feq(i,1.,ua),ex);f[i]=mix(f[i],feq(i,1.,ut),sg);}
  o0=vec4(f[0],f[1],f[2],f[3]);o1=vec4(f[4],f[5],f[6],f[7]);o2=vec4(f[8],r,uc);}`;
 const AVG=HEAD+`uniform sampler2D T2,A,M;uniform float k;out vec4 o;
 void main(){ivec2 p=ivec2(gl_FragCoord.xy);if(texelFetch(M,p,0).r<.5){o=vec4(0);return;}
@@ -270,7 +276,7 @@ function setupGL(){
     d.half=new Float32Array(d.hx*d.hy*4);d.init=1;d.steps=0;d.settle=0;d.have=false}}
 const bindT=(pr,name,t,unit)=>{gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);gl.uniform1i(pr.u[name],unit)};
 function step(d,n,U){const pr=P.step;gl.useProgram(pr.p);gl.viewport(0,0,d.nx,d.ny);
-  gl.uniform2f(pr.u.U,U[0],U[1]);gl.uniform1f(pr.u.tau0,.505);gl.uniform1f(pr.u.cs,.2);gl.uniform1f(pr.u.spw,30);gl.uniform2i(pr.u.N,d.nx,d.ny);gl.uniform1f(pr.u.por,d.por);gl.uniform1f(pr.u.kb,d.kb);
+  gl.uniform2f(pr.u.U,U[0],U[1]);gl.uniform1f(pr.u.tau0,.505);gl.uniform1f(pr.u.cs,.2);gl.uniform1f(pr.u.spw,30);gl.uniform2i(pr.u.N,d.nx,d.ny);gl.uniform1f(pr.u.por,d.por);gl.uniform1f(pr.u.kb,d.kb);gl.uniform1f(pr.u.ct,d.ct);gl.uniform1f(pr.u.bs,window.__WINDBS??d.bs);gl.uniform1f(pr.u.bw,window.__WINDBW??.004);
   for(let k=0;k<n;k++){const s=d.S[d.cur];gl.bindFramebuffer(gl.FRAMEBUFFER,d.SF[1-d.cur]);
     bindT(pr,'T0',s[0],0);bindT(pr,'T1',s[1],1);bindT(pr,'T2',s[2],2);bindT(pr,'M',d.M,3);gl.uniform1f(pr.u.init,d.init);
     gl.drawArrays(gl.TRIANGLES,0,3);d.cur=1-d.cur;d.init=0}d.steps+=n;d.settle+=n}
@@ -304,8 +310,8 @@ window.__windStats=()=>DOM.map(d=>{const a=[],sea=[];const h=d.half;for(let k=0;
 const SAT={type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community'};
 const map=new maplibregl.Map({container:'map',style:{version:8,sources:{sat:SAT},layers:[{id:'bg',type:'background',paint:{'background-color':'#0d2a31'}},{id:'sat',type:'raster',source:'sat',paint:{'raster-brightness-max':.82,'raster-saturation':-.15}}]},
   center:LL(300,-300),zoom:12.85,pitch:45,bearing:-18,maxPitch:70,attributionControl:{compact:true},antialias:true});
-map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
-const VIEWS={all:{c:[300,-300],z:12.85,p:45,b:-18},male:{c:[-1650,-3420],z:15.1,p:55,b:-10},bridge:{c:[-250,-3550],z:15.2,p:55,b:20},hwy:{c:[1050,-1900],z:14.4,p:55,b:-25},hul:{c:[1900,1300],z:14.3,p:55,b:-22}};
+window.__map=map;map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
+const VIEWS={all:{c:[300,-300],z:12.85,p:45,b:-18},male:{c:[-1650,-3420],z:15.1,p:30,b:-10},bridge:{c:[-250,-3550],z:15.2,p:55,b:20},hwy:{c:[1050,-1900],z:14.4,p:55,b:-25},hul:{c:[1900,1300],z:14.3,p:55,b:-22}};
 const go=k=>{const v=VIEWS[k];map.flyTo({center:LL(...v.c),zoom:v.z,pitch:v.p,bearing:v.b,duration:1600})};
 const ring=pts=>{const r=pts.map(p=>LL(p[0],p[1]));if(r.length&&(r[0][0]!==r.at(-1)[0]||r[0][1]!==r.at(-1)[1]))r.push(r[0]);return r};
 function buildingsGeo(){const f=[];for(const b of G.bldg)f.push({type:'Feature',properties:{h:b.h},geometry:{type:'Polygon',coordinates:[ring(b.pts)]}});
@@ -323,7 +329,8 @@ function addLayers(){
   map.addSource('bld',{type:'geojson',data:buildingsGeo()});
   map.addLayer({id:'bld',type:'fill-extrusion',source:'bld',paint:{'fill-extrusion-color':'#e4e7e6','fill-extrusion-height':['get','h'],'fill-extrusion-base':0,'fill-extrusion-opacity':.9,'fill-extrusion-vertical-gradient':true}});
   for(const [t,x,y] of LABELS){const el=document.createElement('div');el.className='lab';el.textContent=t;new maplibregl.Marker({element:el}).setLngLat(LL(x,y)).addTo(map)}
-  setBg()}
+  setBg();setBld()}
+function setBld(){if(!map.getLayer('bld'))return;const f=st.bld==='flat';map.setPaintProperty('bld','fill-extrusion-height',f?0.5:['get','h']);map.setPaintProperty('bld','fill-extrusion-opacity',f?.55:.9)}
 function setBg(){if(map.getLayer('sat'))map.setLayoutProperty('sat','visibility',st.bg==='sat'?'visible':'none')}
 
 // ---------- particles (screen space, follow the solver field) ----------
@@ -367,11 +374,11 @@ let lastDir=null;
 function refresh(){const s=cur();if(!s)return;$('hour').value=st.hour;$('when').textContent=tLabel(st.hour,true);
   const mn=MODELS.find(m=>m[0]===st.model)[1];$('summary').textContent=`${mn}: from ${Math.round(s.d)}° ${dname(s.d)}, ${fu(s.v)} mean, ${fu(s.g)} gust${s.est?' (estimated)':''} · forecast ${FC.label}`;
   if(lastDir==null||Math.abs(((s.d-lastDir+540)%360)-180)>2){lastDir=s.d;for(const d of DOM)d.settle=0}
-  for(const [id,k] of [['unitSeg','unit'],['modeSeg','mode'],['bgSeg','bg']])$(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===st[k])));
+  for(const [id,k] of [['unitSeg','unit'],['modeSeg','mode'],['bgSeg','bg'],['bldSeg','bld']])$(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===st[k])));
   legend();drawChart();modelTable();floors();corrUpdate();recolour=true}
 function setHour(h){st.hour=Math.max(0,Math.min(NH-1,h));refresh()}
 const segs=(id,k,fn)=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(k){st[k]=b.dataset.v;save()}fn(b.dataset.v);refresh()});
-segs('unitSeg','unit',()=>{});segs('modeSeg','mode',()=>{});segs('bgSeg','bg',setBg);segs('goSeg',null,go);
+segs('unitSeg','unit',()=>{});segs('modeSeg','mode',()=>{});segs('bgSeg','bg',setBg);segs('bldSeg','bld',setBld);segs('goSeg',null,go);
 $('model').innerHTML=MODELS.map(m=>`<option value="${m[0]}">${esc(m[1])}</option>`).join('');$('model').onchange=e=>{st.model=e.target.value;save();refresh()};
 $('hour').addEventListener('input',e=>setHour(+e.target.value));
 let playT=null;$('play').onclick=()=>{if(playT){clearInterval(playT);playT=null;$('play').textContent='Play'}else{playT=setInterval(()=>setHour(st.hour+1>=NH?0:st.hour+1),1500);$('play').textContent='Pause'}};
@@ -407,7 +414,7 @@ map.on('load',async()=>{
   status('Building the solver grids…');await new Promise(r=>setTimeout(r,20));
   try{setupGL()}catch(e){status(e.message);return}
   for(const d of DOM){colour(d)}addLayers();sizeParts();
-  st.hour=window.__WINDHOUR??nowIdx();$('model').value=st.model;refresh();ready=true;requestAnimationFrame(loop);
+  st.hour=window.__WINDHOUR??nowIdx();if(window.__WINDVIEW){const v=VIEWS[window.__WINDVIEW];map.jumpTo({center:LL(...v.c),zoom:v.z,pitch:v.p,bearing:v.b})}$('model').value=st.model;refresh();ready=true;requestAnimationFrame(loop);
   // live forecast refresh where the browser can reach Open-Meteo; the saved copy is used otherwise
   try{const ids=Object.keys(FC.m);const ctl=new AbortController();setTimeout(()=>ctl.abort(),6000);
     const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=4.195&longitude=73.525&hourly=wind_speed_10m,wind_gusts_10m,wind_direction_10m&wind_speed_unit=ms&timezone=Indian%2FMaldives&forecast_days=6&models='+ids.join(','),{signal:ctl.signal});
