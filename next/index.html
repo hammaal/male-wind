@@ -103,6 +103,8 @@ a{color:#7fe0d5}
     <div class="seg" id="modeSeg"><button type="button" data-v="gust">Gust</button><button type="button" data-v="mean">Mean</button><button type="button" data-v="ratio">Speed-up</button></div>
     <label class="l">Background</label>
     <div class="seg" id="bgSeg"><button type="button" data-v="sat">Satellite</button><button type="button" data-v="plain">Plain</button></div>
+    <label class="l">Buildings</label>
+    <div class="seg" id="bldSeg"><button type="button" data-v="3d">3D</button><button type="button" data-v="flat">Flat, to see the streets</button></div>
     <label class="l">Go to</label>
     <div class="seg" id="goSeg"><button type="button" data-v="all">All</button><button type="button" data-v="male">Malé</button><button type="button" data-v="bridge">Bridge</button><button type="button" data-v="hwy">Highway</button><button type="button" data-v="hul">Hulhumalé</button></div>
 
@@ -132,9 +134,9 @@ const dec=a=>{const o=[];let x=0,y=0;for(let i=0;i<a.length;i+=2){x+=a[i];y+=a[i
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MODELS=[['median','All models: median'],['ecmwf_ifs025','ECMWF IFS'],['gfs_seamless','NOAA GFS'],['icon_seamless','DWD ICON'],['gem_seamless','Canada GEM'],['jma_seamless','JMA'],['meteofrance_seamless','Météo-France'],['ukmo_seamless','UK Met Office'],['cma_grapes_global','CMA GRAPES']];
 const UNITS={kmh:[3.6,'km/h'],kn:[1.943844,'kn'],mph:[2.236936,'mph']};
-const st={hour:0,model:'median',mode:'gust',unit:'kmh',bg:'sat'};
-try{const s=JSON.parse(localStorage.getItem('mlewind2')||'{}');for(const k of ['unit','mode','model','bg'])if(s[k])st[k]=s[k]}catch(e){}
-const save=()=>{try{localStorage.setItem('mlewind2',JSON.stringify({unit:st.unit,mode:st.mode,model:st.model,bg:st.bg}))}catch(e){}};
+const st={hour:0,model:'median',mode:'gust',unit:'kmh',bg:'sat',bld:'3d'};
+try{const s=JSON.parse(localStorage.getItem('mlewind2')||'{}');for(const k of ['unit','mode','model','bg','bld'])if(s[k])st[k]=s[k]}catch(e){}
+const save=()=>{try{localStorage.setItem('mlewind2',JSON.stringify({unit:st.unit,mode:st.mode,model:st.model,bg:st.bg,bld:st.bld}))}catch(e){}};
 const fmt=ms=>ms==null||isNaN(ms)?'–':(ms*UNITS[st.unit][0]).toFixed(0);
 const fu=ms=>fmt(ms)+' '+UNITS[st.unit][1];
 const DIRS=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
@@ -306,8 +308,8 @@ window.__windStats=()=>DOM.map(d=>{const a=[],sea=[];const h=d.half;for(let k=0;
 const SAT={type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community'};
 const map=new maplibregl.Map({container:'map',style:{version:8,sources:{sat:SAT},layers:[{id:'bg',type:'background',paint:{'background-color':'#0d2a31'}},{id:'sat',type:'raster',source:'sat',paint:{'raster-brightness-max':.82,'raster-saturation':-.15}}]},
   center:LL(300,-300),zoom:12.85,pitch:45,bearing:-18,maxPitch:70,attributionControl:{compact:true},antialias:true});
-map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
-const VIEWS={all:{c:[300,-300],z:12.85,p:45,b:-18},male:{c:[-1650,-3420],z:15.1,p:55,b:-10},bridge:{c:[-250,-3550],z:15.2,p:55,b:20},hwy:{c:[1050,-1900],z:14.4,p:55,b:-25},hul:{c:[1900,1300],z:14.3,p:55,b:-22}};
+window.__map=map;map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
+const VIEWS={all:{c:[300,-300],z:12.85,p:45,b:-18},male:{c:[-1650,-3420],z:15.1,p:30,b:-10},bridge:{c:[-250,-3550],z:15.2,p:55,b:20},hwy:{c:[1050,-1900],z:14.4,p:55,b:-25},hul:{c:[1900,1300],z:14.3,p:55,b:-22}};
 const go=k=>{const v=VIEWS[k];map.flyTo({center:LL(...v.c),zoom:v.z,pitch:v.p,bearing:v.b,duration:1600})};
 const ring=pts=>{const r=pts.map(p=>LL(p[0],p[1]));if(r.length&&(r[0][0]!==r.at(-1)[0]||r[0][1]!==r.at(-1)[1]))r.push(r[0]);return r};
 function buildingsGeo(){const f=[];for(const b of G.bldg)f.push({type:'Feature',properties:{h:b.h},geometry:{type:'Polygon',coordinates:[ring(b.pts)]}});
@@ -325,7 +327,8 @@ function addLayers(){
   map.addSource('bld',{type:'geojson',data:buildingsGeo()});
   map.addLayer({id:'bld',type:'fill-extrusion',source:'bld',paint:{'fill-extrusion-color':'#e4e7e6','fill-extrusion-height':['get','h'],'fill-extrusion-base':0,'fill-extrusion-opacity':.9,'fill-extrusion-vertical-gradient':true}});
   for(const [t,x,y] of LABELS){const el=document.createElement('div');el.className='lab';el.textContent=t;new maplibregl.Marker({element:el}).setLngLat(LL(x,y)).addTo(map)}
-  setBg()}
+  setBg();setBld()}
+function setBld(){if(!map.getLayer('bld'))return;const f=st.bld==='flat';map.setPaintProperty('bld','fill-extrusion-height',f?0.5:['get','h']);map.setPaintProperty('bld','fill-extrusion-opacity',f?.55:.9)}
 function setBg(){if(map.getLayer('sat'))map.setLayoutProperty('sat','visibility',st.bg==='sat'?'visible':'none')}
 
 // ---------- particles (screen space, follow the solver field) ----------
@@ -369,11 +372,11 @@ let lastDir=null;
 function refresh(){const s=cur();if(!s)return;$('hour').value=st.hour;$('when').textContent=tLabel(st.hour,true);
   const mn=MODELS.find(m=>m[0]===st.model)[1];$('summary').textContent=`${mn}: from ${Math.round(s.d)}° ${dname(s.d)}, ${fu(s.v)} mean, ${fu(s.g)} gust${s.est?' (estimated)':''} · forecast ${FC.label}`;
   if(lastDir==null||Math.abs(((s.d-lastDir+540)%360)-180)>2){lastDir=s.d;for(const d of DOM)d.settle=0}
-  for(const [id,k] of [['unitSeg','unit'],['modeSeg','mode'],['bgSeg','bg']])$(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===st[k])));
+  for(const [id,k] of [['unitSeg','unit'],['modeSeg','mode'],['bgSeg','bg'],['bldSeg','bld']])$(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===st[k])));
   legend();drawChart();modelTable();floors();corrUpdate();recolour=true}
 function setHour(h){st.hour=Math.max(0,Math.min(NH-1,h));refresh()}
 const segs=(id,k,fn)=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(k){st[k]=b.dataset.v;save()}fn(b.dataset.v);refresh()});
-segs('unitSeg','unit',()=>{});segs('modeSeg','mode',()=>{});segs('bgSeg','bg',setBg);segs('goSeg',null,go);
+segs('unitSeg','unit',()=>{});segs('modeSeg','mode',()=>{});segs('bgSeg','bg',setBg);segs('bldSeg','bld',setBld);segs('goSeg',null,go);
 $('model').innerHTML=MODELS.map(m=>`<option value="${m[0]}">${esc(m[1])}</option>`).join('');$('model').onchange=e=>{st.model=e.target.value;save();refresh()};
 $('hour').addEventListener('input',e=>setHour(+e.target.value));
 let playT=null;$('play').onclick=()=>{if(playT){clearInterval(playT);playT=null;$('play').textContent='Play'}else{playT=setInterval(()=>setHour(st.hour+1>=NH?0:st.hour+1),1500);$('play').textContent='Pause'}};
