@@ -280,11 +280,20 @@ function scaleNow(){const s=cur();if(st.mode==='ratio')return [1,RATIO];return [
 function colour(d){const pr=P.col;gl.useProgram(pr.p);gl.viewport(0,0,d.nx,d.ny);gl.bindFramebuffer(gl.FRAMEBUFFER,d.CF);
   const [scale,B]=scaleNow();bindT(pr,'A',d.A[d.ac],0);bindT(pr,'M',d.M,1);gl.uniform1f(pr.u.scale,scale);gl.uniform1f(pr.u.U0,U0);gl.uniform2i(pr.u.N,d.nx,d.ny);gl.uniform1f(pr.u.nb,B.length);
   const cs=new Float32Array(18),sv=new Float32Array(6);B.forEach((b,i)=>{cs.set(hex(b[1]),i*3);sv[i]=b[0]});gl.uniform3fv(pr.u.S,cs);gl.uniform1fv(pr.u.SV,sv);
-  gl.drawArrays(gl.TRIANGLES,0,3);gl.readPixels(0,0,d.nx,d.ny,gl.RGBA,gl.UNSIGNED_BYTE,d.cbuf);
-  // flip rows: canvas row 0 is the top (north) edge for the map
-  const w=d.nx*4,src=d.cbuf,dst=d.img.data;for(let j=0;j<d.ny;j++)dst.set(src.subarray(j*w,j*w+w),(d.ny-1-j)*w);d.cx.putImageData(d.img,0,0)}
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  readAsync(d,'c',d.nx,d.ny,gl.UNSIGNED_BYTE,d.cbuf,()=>{d.img.data.set(d.cbuf);d.cx.putImageData(d.img,0,0);pushCanvas(d)})}
+// read GPU results without stalling: copy into a pixel-pack buffer, then collect it a few frames later
+const PEND=[];
+function readAsync(d,key,w,h,type,target,done){if(d['busy_'+key])return;const b=d['pbo_'+key]||(d['pbo_'+key]=gl.createBuffer());
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER,b);gl.bufferData(gl.PIXEL_PACK_BUFFER,target.byteLength,gl.STREAM_READ);gl.readPixels(0,0,w,h,gl.RGBA,type,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  PEND.push({d,key,b,target,done,sync:gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)});d['busy_'+key]=true;gl.flush()}
+function pollReads(){for(let i=PEND.length-1;i>=0;i--){const q=PEND[i];const r=gl.clientWaitSync(q.sync,0,0);if(r===gl.TIMEOUT_EXPIRED)continue;
+  gl.deleteSync(q.sync);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,q.b);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,q.target);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  PEND.splice(i,1);q.d['busy_'+q.key]=false;q.done()}}
+// the map only re-uploads the colour overlay when it has changed
+function pushCanvas(d){const s=map.getSource('f_'+d.key);if(!s)return;s.play();map.triggerRepaint();map.once('render',()=>s.pause())}
 function halfRead(d){const pr=P.half;gl.useProgram(pr.p);gl.viewport(0,0,d.hx,d.hy);gl.bindFramebuffer(gl.FRAMEBUFFER,d.HF);bindT(pr,'A',d.A[d.ac],0);gl.uniform2i(pr.u.N,d.nx,d.ny);
-  gl.drawArrays(gl.TRIANGLES,0,3);gl.readPixels(0,0,d.hx,d.hy,gl.RGBA,gl.FLOAT,d.half);d.have=true}
+  gl.drawArrays(gl.TRIANGLES,0,3);readAsync(d,'h',d.hx,d.hy,gl.FLOAT,d.half,()=>{d.have=true;corrUpdate()})}
 function readCell(d,i,j){const o=new Float32Array(4);gl.bindFramebuffer(gl.FRAMEBUFFER,d.AF[d.ac]);gl.readPixels(i,j,1,1,gl.RGBA,gl.FLOAT,o);return o}
 function sample(x,y){for(const d of DOM){if(!d.have)continue;const i=Math.floor((x-d.x0)/d.dx/2),j=Math.floor((y-d.y0)/d.dx/2);if(i<0||j<0||i>=d.hx||j>=d.hy)continue;
   const k=(j*d.hx+i)*4,h=d.half;if(h[k+3]<.25)return {solid:true,d};return {r:h[k+2]/U0,ux:h[k]/U0,uy:h[k+1]/U0,d}}return null}
@@ -304,9 +313,9 @@ function buildingsGeo(){const f=[];for(const b of G.bldg)f.push({type:'Feature',
 function corrGeo(){return {type:'FeatureCollection',features:C.segs.map(g=>({type:'Feature',properties:{c:g.col||'#888'},geometry:{type:'LineString',coordinates:[LL(...g.a),LL(...g.b)]}}))}}
 const LABELS=[['Malé',-1700,-3420],['Hulhulé',600,-1900],['Hulhumalé',1950,900],['Sinamalé Bridge',-250,-3640],['Hulhumalé Phase 2',2350,3700],['Velana airport',650,-1100]];
 function addLayers(){
-  // canvas rows are flipped so row 0 is the north edge; corners go NW, NE, SE, SW
+  // canvas row 0 is the south edge, so the corners go SW, SE, NE, NW
   for(const d of DOM){const N=d.y0+d.ny*d.dx,E=d.x0+d.nx*d.dx;
-    map.addSource('f_'+d.key,{type:'canvas',canvas:d.cv,animate:true,coordinates:[LL(d.x0,N),LL(E,N),LL(E,d.y0),LL(d.x0,d.y0)]});
+    map.addSource('f_'+d.key,{type:'canvas',canvas:d.cv,animate:false,coordinates:[LL(d.x0,d.y0),LL(E,d.y0),LL(E,N),LL(d.x0,N)]});
     map.addLayer({id:'f_'+d.key,type:'raster',source:'f_'+d.key,paint:{'raster-opacity':.9,'raster-resampling':'linear','raster-fade-duration':0}})}
   map.addSource('corr',{type:'geojson',data:corrGeo()});
   map.addLayer({id:'corr-case',type:'line',source:'corr',paint:{'line-color':'#0a1a1e','line-width':['interpolate',['linear'],['zoom'],12,5,16,14]},layout:{'line-cap':'round'}});
@@ -321,7 +330,7 @@ function setBg(){if(map.getLayer('sat'))map.setLayoutProperty('sat','visibility'
 const cp=$('parts'),xp=cp.getContext('2d');let dpr=1;
 function sizeParts(){dpr=Math.min(2,devicePixelRatio||1);const r=$('map').getBoundingClientRect();cp.width=r.width*dpr;cp.height=r.height*dpr;clearParts()}
 function clearParts(){xp.setTransform(1,0,0,1,0,0);xp.clearRect(0,0,cp.width,cp.height)}
-const PT=Array.from({length:2600},()=>({x:0,y:0,life:0}));
+const PT=Array.from({length:1800},()=>({x:0,y:0,life:0}));
 function spawn(p){const b=map.getBounds();for(let t=0;t<12;t++){const d=Math.random()<.45?DOM[0]:DOM[1];const i=Math.floor(Math.random()*d.nx),j=Math.floor(Math.random()*d.ny),k=j*d.nx+i;
   if(d.solid[k])continue;if(!d.land[k]&&Math.random()>.25)continue;const x=d.x0+(i+.5)*d.dx,y=d.y0+(j+.5)*d.dx;const ll=LL(x,y);if(!b.contains(ll))continue;p.x=x;p.y=y;p.life=1.5+Math.random()*3;return}p.life=0}
 function moveParts(dt,V){const W=cp.width/dpr,H=cp.height/dpr;xp.setTransform(dpr,0,0,dpr,0,0);xp.globalCompositeOperation='destination-out';xp.fillStyle=`rgba(0,0,0,${Math.min(1,dt*3)})`;xp.fillRect(0,0,W,H);
@@ -379,12 +388,16 @@ map.on('click',e=>{const [x,y]=XY(e.lngLat.lng,e.lngLat.lat);const s=cur();let h
   new maplibregl.Popup({closeButton:true,maxWidth:'260px'}).setLngLat(e.lngLat).setHTML(html).addTo(map)});
 
 // ---------- main loop ----------
-let recolour=true,frame=0,nsteps=6,lt=performance.now(),ft=16,ready=false;
+let recolour=true,frame=0,nsteps=4,lt=performance.now(),ft=16,ready=false,moving=false,lastRec=0;
+map.on('movestart',()=>{moving=true});map.on('moveend',()=>{moving=false});
 function loop(t){const dt=Math.min(.1,(t-lt)/1000);lt=t;ft=ft*.9+dt*1000*.1;
   const s=cur();if(s&&ready){const to=(s.d+180)*Math.PI/180,U=[U0*Math.sin(to),U0*Math.cos(to)];
+    pollReads();
+    const settled=Math.min(...DOM.map(d=>d.settle/(1.2*Math.max(d.nx,d.ny)/U0)))>=1;
+    const cap=moving?1:settled?6:20;   // fewer solver steps while panning, and once the flow has settled
+    if(ft<18)nsteps=Math.min(cap,nsteps+1);else if(ft>24)nsteps=Math.max(1,nsteps-2);nsteps=Math.min(nsteps,cap);
     for(const d of DOM){step(d,nsteps,U);average(d,d.steps<=nsteps?1:.03)}
-    if(ft<22)nsteps=Math.min(40,nsteps+1);else if(ft>34)nsteps=Math.max(2,nsteps-1);
-    if(++frame%30===1||recolour){for(const d of DOM){colour(d);halfRead(d)}recolour=false;corrUpdate();
+    frame++;if((!moving&&t-lastRec>1500)||recolour){lastRec=t;for(const d of DOM){colour(d);halfRead(d)}recolour=false;
       const need=Math.min(...DOM.map(d=>d.settle/(1.2*Math.max(d.nx,d.ny)/U0)));const rate=Math.round(nsteps/(ft/1000));
       status(need<1?`Wind settling around the buildings… ${Math.round(need*100)}%`:`Solver running · ${rate} steps/s · Malé ${DOM[0].nx}×${DOM[0].ny} at ${DOM[0].dx} m · Hulhumalé ${DOM[1].nx}×${DOM[1].ny} at ${DOM[1].dx} m`)}
     moveParts(dt,s.v)}
