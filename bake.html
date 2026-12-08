@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bake wind fields · Malé–Hulhumalé</title>
+<style>
+body{margin:0;background:#0c1b1f;color:#e8f1ef;font:15px/1.5 system-ui,sans-serif;padding:24px;max-width:980px}
+h1{font-size:24px;margin:0 0 6px}.mute{color:#93aeaa}
+button{min-height:44px;padding:0 18px;border-radius:6px;border:1px solid #24434b;background:#e8f1ef;color:#0c1b1f;font:600 15px system-ui;cursor:pointer;margin-right:8px}
+button:disabled{opacity:.4;cursor:default}
+.bar{height:10px;background:#163038;border-radius:5px;overflow:hidden;margin:14px 0 6px}.bar i{display:block;height:100%;background:#2bb3a6;width:0}
+#log{font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;background:#10242a;border:1px solid #24434b;border-radius:6px;padding:10px;max-height:300px;overflow:auto;margin-top:12px}
+canvas{max-width:100%;max-height:420px;border:1px solid #24434b;margin-top:12px;image-rendering:auto;background:#0b3b47}
+</style>
+<script>{const h=new URLSearchParams(location.hash.slice(1));if(h.get('tk'))window.__WINDTEST=+h.get('tk');}</script>
+</head>
+<body>
+<h1>Pre-compute wind fields</h1>
+<p class="mute">Runs the wind solver for every area and every wind direction (every 10°) on this computer's graphics card, then saves the results as one file. Keep this tab open and the computer awake. Expect roughly 30–45 minutes.</p>
+<button id="go" type="button">Start</button><button id="dl" type="button" disabled>Download results</button>
+<div class="bar"><i id="bar"></i></div>
+<div id="stat" class="mute">Ready.</div>
+<canvas id="prev" width="10" height="10" aria-label="Preview of the last result"></canvas>
+<div id="log"></div>
+<script src="data.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+const E = window.WindEngine, $ = id => document.getElementById(id);
+const hp = new URLSearchParams(location.hash.slice(1));
+const AREAS = (hp.get('areas') || 'hul,air,male').split(',');
+const DIRS = hp.get('dirs') ? hp.get('dirs').split(',').map(Number) : Array.from({length: 36}, (_, i) => i * 10);
+const B = window.__bake = {progress: 0, log: [], done: false, error: null, results: {}};
+const log = t => { B.log.push(t); $('log').textContent += t + '\n'; $('log').scrollTop = 1e9; };
+const frame = () => new Promise(r => setTimeout(r, 0));
+const gz = async u8 => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+function turbo(x) { const v = [1, x, x * x, x * x * x, x ** 4, x ** 5];
+  const k = [[0.13572138, 4.6153926, -42.66032258, 132.13108234, -152.94239396, 59.28637943], [0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604], [0.1066733, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973]];
+  return k.map(c => Math.round(255 * Math.min(1, Math.max(0, c.reduce((s, ci, i) => s + ci * v[i], 0))))); }
+function preview(g, ras, r8) {
+  const c = $('prev'); c.width = g.NX; c.height = g.NY; const x = c.getContext('2d'), im = x.createImageData(g.NX, g.NY);
+  for (let j = 0; j < g.NY; j++) for (let i = 0; i < g.NX; i++) { const k = j * g.NX + i, o = ((g.NY - 1 - j) * g.NX + i) * 4;
+    if (ras.solid[k]) { im.data.set([235, 235, 230, 255], o); continue; } const t = turbo(Math.min(1, r8[k] / 160)); im.data.set([t[0], t[1], t[2], 255], o); }
+  x.putImageData(im, 0, 0);
+}
+const pct = (a, p) => { const s = Array.from(a).sort((m, n) => m - n); return s.length ? s[Math.floor(p * (s.length - 1))] : 0; };
+// cost estimate (cell-steps) per area, to show a sensible progress bar
+const cost = {};
+for (const k of AREAS) { const g = E.AREAS[k], m = Math.max(g.NX, g.NY); cost[k] = g.NX * g.NY * 1.9 * m / E.U0; if (g.nested) { const n = g.nested, nx = (n.x1 - n.x0) / n.dx, ny = (n.y1 - n.y0) / n.dx; cost[k] += nx * ny * n.nz * 2.2 * 1.9 * Math.max(nx, ny) / E.U0; } }
+const total = AREAS.reduce((s, k) => s + cost[k] * DIRS.length, 0); let doneCost = 0;
+async function runSteps(sim, n, label, avgEvery, avgA, base, share) {
+  let done = 0, chunk = 20, t0 = performance.now();
+  while (done < n) {
+    const k = Math.min(chunk, n - done), t = performance.now();
+    if (avgEvery) { for (let s = 0; s < k; s += avgEvery) { sim.run(Math.min(avgEvery, k - s)); sim.average(avgA); } } else sim.run(k);
+    sim.finish(); const dt = performance.now() - t; done += k;
+    chunk = Math.max(5, Math.min(2000, Math.round(chunk * (dt < 25 ? 1.3 : dt > 45 ? .7 : 1))));
+    B.progress = (doneCost + base + share * done / n) / total; $('bar').style.width = (B.progress * 100).toFixed(1) + '%';
+    const el = (performance.now() - B.t0) / 1000, eta = B.progress > .01 ? el / B.progress - el : 0;
+    $('stat').textContent = `${label} · ${Math.round(done / ((performance.now() - t0) / 1000))} steps/s · ${(B.progress * 100).toFixed(1)}% · about ${Math.ceil(eta / 60)} min left`;
+    await frame();
+  }
+}
+async function bake() {
+  $('go').disabled = true; B.t0 = performance.now();
+  const parts = [], header = {version: 1, U0: E.U0, created: new Date().toISOString(), dirs: DIRS, areas: {}};
+  let off = 0; const push = u8 => { parts.push(u8); const o = off; off += u8.length; return [o, u8.length]; };
+  for (const key of AREAS) {
+    const g = E.AREAS[key], ras = E.rasterise(g), N = g.NX * g.NY, m = Math.max(g.NX, g.NY);
+    const mask = new Uint8Array(N); for (let k = 0; k < N; k++) mask[k] = ras.solid[k] | (ras.land[k] << 1);
+    const H = header.areas[key] = {name: g.name, NX: g.NX, NY: g.NY, dx: g.dx, corners: g.corners, mask: push(await gz(mask)), dirs: {}, stats: {}};
+    log(`${g.name}: grid ${g.NX}×${g.NY} at ${g.dx} m${g.nested ? ' + 3D pass' : ''}`);
+    const s3 = g.nested ? E.sim3d(g) : null; if (s3) log(`  3D: ${s3.NX}×${s3.NY}×${s3.NZ} at ${s3.dx} m (${(s3.cells / 1e6).toFixed(2)} M cells)`);
+    let s2 = g.nested ? null : E.sim2d(g, ras, {pull: .006});
+    const c3 = s3 ? s3.cells * 2.2 * 1.9 * Math.max(s3.NX, s3.NY) / E.U0 : 0, c2 = cost[key] - c3;
+    for (const deg of DIRS) {
+      const t1 = performance.now();
+      if (s3) {
+        const m3 = Math.max(s3.NX, s3.NY);
+        s3.setDir(deg); s3.init();
+        await runSteps(s3, Math.ceil(1.4 * m3 / E.U0), `${g.name} ${deg}° · 3D settling`, 0, 0, 0, c3 * 1.4 / 1.9);
+        await runSteps(s3, Math.ceil(.5 * m3 / E.U0), `${g.name} ${deg}° · 3D averaging`, 10, .04, c3 * 1.4 / 1.9, c3 * .5 / 1.9);
+        const target = E.nestedTargets(g, ras, s3);
+        if (s2) s2.dispose(); s2 = E.sim2d(g, ras, {target});
+      }
+      s2.setDir(deg); s2.init();
+      await runSteps(s2, Math.ceil(1.3 * m / E.U0), `${g.name} ${deg}° · streets settling`, 0, 0, c3, c2 * 1.3 / 1.9);
+      await runSteps(s2, Math.ceil(.6 * m / E.U0), `${g.name} ${deg}° · streets averaging`, 10, .01, c3 + c2 * 1.3 / 1.9, c2 * .6 / 1.9);
+      const v = s2.read(), r8 = new Uint8Array(N), ux = new Int8Array(N), uy = new Int8Array(N);
+      const landR = [], seaR = [];
+      for (let k = 0; k < N; k++) { if (ras.solid[k]) continue; const w = v[k * 4 + 3] || 1, r = v[k * 4 + 2] / w / E.U0;
+        if (!isFinite(r)) continue; r8[k] = Math.min(255, Math.round(r * 100));
+        ux[k] = Math.max(-127, Math.min(127, Math.round(v[k * 4] / w / E.U0 * 60))); uy[k] = Math.max(-127, Math.min(127, Math.round(v[k * 4 + 1] / w / E.U0 * 60)));
+        if (k % 7 === 0) (ras.land[k] ? landR : seaR).push(r); }
+      const blob = new Uint8Array(N * 3); blob.set(r8, 0); blob.set(new Uint8Array(ux.buffer), N); blob.set(new Uint8Array(uy.buffer), 2 * N);
+      H.dirs[deg] = push(await gz(blob));
+      const st = [pct(landR, .5), pct(landR, .9), pct(landR, .99), pct(seaR, .99)].map(x => +x.toFixed(2)); H.stats[deg] = st;
+      doneCost += cost[key];
+      log(`  ${String(deg).padStart(3)}°  land median ${st[0]}, p90 ${st[1]}, p99 ${st[2]} · sea p99 ${st[3]} · ${((performance.now() - t1) / 1000).toFixed(0)} s`);
+      preview(g, ras, r8);
+      B.results[key + deg] = st;
+    }
+    if (s2) s2.dispose(); if (s3) s3.dispose();
+  }
+  const hj = new TextEncoder().encode(JSON.stringify(header)), lenb = new Uint8Array(4); new DataView(lenb.buffer).setUint32(0, hj.length, true);
+  B.file = new Blob([new TextEncoder().encode('MWIND1'), lenb, hj, ...parts], {type: 'application/octet-stream'});
+  B.size = B.file.size; B.done = true; $('dl').disabled = false; $('bar').style.width = '100%';
+  $('stat').textContent = `Done in ${((performance.now() - B.t0) / 60000).toFixed(1)} min · ${(B.size / 1e6).toFixed(1)} MB. Press "Download results".`;
+  log('Done.');
+}
+$('go').onclick = () => bake().catch(e => { B.error = String(e && e.stack || e); log('ERROR ' + B.error); $('stat').textContent = 'Error: ' + e.message; });
+$('dl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(B.file); a.download = 'male-wind-fields.bin'; document.body.appendChild(a); a.click(); a.remove(); };
+log(`Areas: ${AREAS.join(', ')} · directions: ${DIRS.length}`);
+}
+</script>
+</body>
+</html>
