@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TEST · Malé–Hulhumalé Storm Wind Simulation</title>
+<meta name="description" content="Simulated street-level wind and gusts across Malé, the Sinamalé Bridge, the Hulhulé highway and Hulhumalé, driven by hourly forecasts from eight global weather models. A screening tool, not an official warning.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.css">
+<style>
+:root{--bg:#0c1b1f;--panel:#10242a;--card:#163038;--line:#24434b;--ink:#e8f1ef;--mute:#93aeaa;--acc:#2bb3a6;--coral:#ff6f59}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 400px;height:100vh}
+#map{position:relative;height:100vh}
+#parts{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+aside{height:100vh;overflow-y:auto;background:var(--panel);padding:20px 18px 40px;border-left:1px solid var(--line)}
+@media(max-width:900px){.app{grid-template-columns:1fr;height:auto}#map{height:62vh}aside{height:auto;border-left:0}}
+h1{font:700 28px/1.08 "Inter Tight",sans-serif;margin:0 0 8px;text-wrap:balance}
+h2{font:600 16px/1.3 "Inter Tight",sans-serif;margin:22px 0 8px}
+.mute{color:var(--mute)}.small{font-size:13px}
+label.l{display:block;font-size:13px;color:var(--mute);margin:14px 0 6px}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button,.btn{flex:1;min-height:42px;padding:0 12px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;font:inherit;cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0c1b1f;border-color:var(--ink);font-weight:600}
+select{width:100%;min-height:44px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;font:inherit;font-size:16px;padding:0 10px}
+input[type=range]{flex:1;accent-color:var(--acc);height:32px}
+.row{display:flex;gap:8px;align-items:center}
+.when{font:700 20px/1.2 "Inter Tight",sans-serif;margin-top:12px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:12px;color:var(--mute);font-weight:500}
+td.n,th.n{text-align:right;white-space:nowrap}
+tbody tr.sel td{background:var(--card);font-weight:600}
+tbody tr.sel td:first-child{box-shadow:inset 3px 0 var(--acc)}
+#mtab tr{cursor:pointer}
+.chip{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.chart{position:relative;height:170px;margin-top:8px}.chart svg{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+a{color:#7fe0d5}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.ov{position:absolute;z-index:3;background:rgba(10,24,28,.86);color:#e8f1ef;border-radius:6px;font-size:13px;padding:7px 10px}
+#status{left:10px;top:10px}
+#legend{left:10px;bottom:30px;padding:10px 12px}
+#legend b{display:block;margin-bottom:6px;font-size:13px}
+#legend div{display:flex;align-items:center;gap:8px;line-height:1.7}
+#legend i{width:14px;height:11px;border-radius:2px;display:inline-block}
+#legend span.r{width:52px;font-variant-numeric:tabular-nums}
+.lab{font:600 12px Inter,sans-serif;color:#fff;text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:none;white-space:nowrap}
+#intro[hidden]{display:none}#intro{position:fixed;inset:0;z-index:20;background:rgba(4,12,14,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+#intro .card{background:#10242a;border:1px solid var(--line);max-width:470px;border-radius:10px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.5);max-height:90vh;overflow:auto}
+#intro h3{font:700 22px "Inter Tight",sans-serif;margin:0 0 10px}
+#intro .btn{width:100%;margin-top:14px;background:#e8f1ef;color:#0c1b1f;font-weight:600}
+.maplibregl-popup-content{background:#10242a;color:#e8f1ef;font:14px Inter,sans-serif;border-radius:8px;padding:10px 12px}
+.maplibregl-popup-tip{border-top-color:#10242a!important;border-bottom-color:#10242a!important}
+.maplibregl-popup-close-button{color:#e8f1ef;font-size:18px}
+</style>
+</head>
+<body>
+<div id="intro" hidden><div class="card">
+  <h3>This is a simulation</h3>
+  <p>It estimates how the winds forecast for the coming days may move through the streets of Malé and Hulhumalé, and across the Sinamalé Bridge and the Hulhulé highway, so people can plan ahead.</p>
+  <p>Open edges, corners and gaps between buildings can be much windier than sheltered spots. It is a simplified model and not an official warning. Forecasts change.</p>
+  <p class="box small">For official warnings and updates: <a href="https://www.meteorology.gov.mv/" target="_blank" rel="noopener">Maldives Meteorological Service</a> · <a href="https://ndma.gov.mv/en" target="_blank" rel="noopener">National Disaster Management Authority</a></p>
+  <button class="btn" id="ok" type="button">I understand</button>
+</div></div>
+
+<div class="app">
+  <div id="map">
+    <canvas id="parts"></canvas>
+    <div class="ov" id="status">Loading…</div>
+    <div class="ov" id="legend"></div>
+  </div>
+  <aside>
+    <h1>Malé–Hulhumalé Storm Wind Simulation</h1>
+    <p class="mute small" style="margin:0">A live 2D wind solver around Malé's streets and Hulhumalé's buildings, with crosswind on the Sinamalé Bridge and the Hulhulé highway. Driven by hourly forecasts from eight global weather models.</p>
+
+    <label class="l">Units</label>
+    <div class="seg" id="unitSeg"><button type="button" data-v="kmh">km/h</button><button type="button" data-v="kn">knots</button><button type="button" data-v="mph">mph</button></div>
+
+    <label class="l" for="model">Weather model</label>
+    <select id="model"></select>
+    <div class="chart"><svg id="chart" aria-label="Forecast mean wind and gust"></svg></div>
+    <div class="row" style="margin-top:6px"><button class="btn" id="play" type="button" style="flex:0 0 76px">Play</button><input type="range" id="hour" min="0" max="143" value="0" aria-label="Forecast hour"></div>
+    <div class="when" id="when">–</div>
+    <div class="mute small" id="summary"></div>
+
+    <h2>Model, this hour</h2>
+    <table><thead><tr><th>Model</th><th class="n">From</th><th class="n">Mean</th><th class="n">Gust</th></tr></thead><tbody id="mtab"></tbody></table>
+    <p class="mute small" style="margin:6px 0 0">Tap a model to drive the map with it. * JMA gives no gust, so 1.4 × its mean is used.</p>
+
+    <h2>Bridge and highway crosswind</h2>
+    <p class="mute small" style="margin:0 0 6px">Sideways gust on each stretch heading north from Malé. The bridge is worked out at an assumed deck height of about 15 m over open sea, and the highway comes from the simulation. The guide is rough, for motorcycles and scooters, and not an official limit.</p>
+    <table><thead><tr><th>Stretch</th><th class="n">Crosswind gust</th><th>Guide</th></tr></thead><tbody id="ctab"></tbody></table>
+
+    <h2>Higher floors</h2>
+    <p class="mute small" style="margin:0 0 6px">v(h) = v₁₀ × (h ÷ 10)<sup>α</sup>, with α = 0.11 on a face open to the sea and 0.25 on a face looking onto other buildings. A floor is taken as 3.2 m.</p>
+    <table><thead><tr><th>Floor</th><th class="n">Sea-facing mean / gust</th><th class="n">Inland mean / gust</th></tr></thead><tbody id="ftab"></tbody></table>
+
+    <h2>Map</h2>
+    <label class="l">Colour shows</label>
+    <div class="seg" id="modeSeg"><button type="button" data-v="gust">Gust</button><button type="button" data-v="mean">Mean</button><button type="button" data-v="ratio">Speed-up</button></div>
+    <label class="l">Background</label>
+    <div class="seg" id="bgSeg"><button type="button" data-v="sat">Satellite</button><button type="button" data-v="plain">Plain</button></div>
+    <label class="l">Go to</label>
+    <div class="seg" id="goSeg"><button type="button" data-v="all">All</button><button type="button" data-v="male">Malé</button><button type="button" data-v="bridge">Bridge</button><button type="button" data-v="hwy">Highway</button><button type="button" data-v="hul">Hulhumalé</button></div>
+
+    <h2>Limitations</h2>
+    <ul class="small mute" style="padding-left:18px;margin:0">
+      <li>It's a 2D street-level slice. Hulhumalé's buildings are solid walls, so channelling between blocks is overstated and wakes run long.</li>
+      <li>OpenStreetMap has only part of Malé's buildings. Malé is modelled as blocks between its mapped roads, lanes and open spaces. The blocks let some air through, standing in for air passing over the roofs, so the whole island doesn't act as one 2 km wall. Lanes are widened to at least 4.5 m.</li>
+      <li>Tall towers drag faster wind down to street level. This isn't modelled.</li>
+      <li>The weather models see this area as a grid cell 9–25 km wide. They miss local squalls and thunderstorm gusts.</li>
+    </ul>
+    <p class="small mute" id="src" style="margin-top:14px">Buildings and roads © OpenStreetMap contributors (ODbL). Forecast: Open-Meteo (CC BY 4.0). Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community. Inspired by iharfa's Hulhumalé wind map.</p>
+    <p class="small"><a href="https://www.meteorology.gov.mv/" target="_blank" rel="noopener">Maldives Meteorological Service</a> · <a href="https://ndma.gov.mv/en" target="_blank" rel="noopener">NDMA</a></p>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.js"></script>
+<script src="../data.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const status=t=>{$('status').textContent=t};
+const RAW=window.WIND_DATA;
+const [LAT0,LON0,KX,KY]=RAW.origin;
+const LL=(x,y)=>[LON0+x/KX,LAT0+y/KY];
+const XY=(lon,lat)=>[(lon-LON0)*KX,(lat-LAT0)*KY];
+const dec=a=>{const o=[];let x=0,y=0;for(let i=0;i<a.length;i+=2){x+=a[i];y+=a[i+1];o.push([x,y])}return o};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MODELS=[['median','All models: median'],['ecmwf_ifs025','ECMWF IFS'],['gfs_seamless','NOAA GFS'],['icon_seamless','DWD ICON'],['gem_seamless','Canada GEM'],['jma_seamless','JMA'],['meteofrance_seamless','Météo-France'],['ukmo_seamless','UK Met Office'],['cma_grapes_global','CMA GRAPES']];
+const UNITS={kmh:[3.6,'km/h'],kn:[1.943844,'kn'],mph:[2.236936,'mph']};
+const st={hour:0,model:'median',mode:'gust',unit:'kmh',bg:'sat'};
+try{const s=JSON.parse(localStorage.getItem('mlewind2')||'{}');for(const k of ['unit','mode','model','bg'])if(s[k])st[k]=s[k]}catch(e){}
+const save=()=>{try{localStorage.setItem('mlewind2',JSON.stringify({unit:st.unit,mode:st.mode,model:st.model,bg:st.bg}))}catch(e){}};
+const fmt=ms=>ms==null||isNaN(ms)?'–':(ms*UNITS[st.unit][0]).toFixed(0);
+const fu=ms=>fmt(ms)+' '+UNITS[st.unit][1];
+const DIRS=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const dname=d=>DIRS[Math.round(((d%360)+360)%360/22.5)%16];
+
+// ---------- impact bands (km/h), same thresholds for map and legend ----------
+const BANDS=[[22,'#3a78c9','Light to moderate'],[36,'#3fae6a','Strong, noticeable'],[54,'#e9c43b','Umbrellas unusable'],[72,'#ec8a2f','Hard to walk, loose items move'],[90,'#d9412e','Unsafe to be outside'],[1e9,'#8e2a7a','Flying debris likely']];
+const RATIO=[[.5,'#2c5aa0','Well sheltered'],[.8,'#6fa6d9','Sheltered'],[1.1,'#d9dfd9','Like open sea'],[1.4,'#ec8a2f','Speeds up'],[1e9,'#c4302b','Strong speed-up']];
+const CROSS=[[25,'#3fae6a','Light'],[40,'#e9c43b','Noticeable'],[55,'#ec8a2f','Strong: hold on'],[1e9,'#d9412e','Severe: avoid on two wheels']];
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+
+// ---------- forecast ----------
+let FC=RAW.fc,T0ms,NH;
+function setFC(fc,label){FC=fc;FC.label=label;T0ms=Date.UTC(+FC.t0.slice(0,4),+FC.t0.slice(5,7)-1,+FC.t0.slice(8,10),+FC.t0.slice(11,13))-5*3.6e6;NH=FC.n;$('hour').max=NH-1}
+{const f=new Date(new Date(FC.fetched).getTime()+5*3.6e6);setFC(FC,`saved copy from ${f.getUTCDate()} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][f.getUTCMonth()]}, ${String(f.getUTCHours()).padStart(2,'0')}:${String(f.getUTCMinutes()).padStart(2,'0')}`)}
+const series=(m,h)=>{
+  if(m==='median'){const vs=[],gs=[];let sx=0,sy=0;
+    for(const k in FC.m){const s=FC.m[k][0][h],g=FC.m[k][1][h],d=FC.m[k][2][h];if(s==null)continue;vs.push(s);gs.push(g??s*1.4);if(d!=null){sx+=s*Math.sin(d*Math.PI/180);sy+=s*Math.cos(d*Math.PI/180)}}
+    if(!vs.length)return null;const med=a=>{a.sort((p,q)=>p-q);const n=a.length;return n%2?a[(n-1)/2]:(a[n/2-1]+a[n/2])/2};
+    return {v:med(vs),g:med(gs),d:(Math.atan2(sx,sy)*180/Math.PI+360)%360,est:false}}
+  const A=FC.m[m];if(!A||A[0][h]==null)return null;return {v:A[0][h],g:A[1][h]??A[0][h]*1.4,d:A[2][h],est:A[1][h]==null}};
+const cur=()=>series(st.model,st.hour)||series('median',st.hour);
+const tLabel=(h,long)=>{const d=new Date(T0ms+h*3.6e6+5*3.6e6);const wd=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getUTCDay()];return `${wd} ${d.getUTCDate()}${long?' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]:''}, ${String(d.getUTCHours()).padStart(2,'0')}:00`};
+const nowIdx=()=>Math.max(0,Math.min(NH-1,Math.floor((Date.now()-T0ms)/3.6e6)));
+
+// ---------- geometry ----------
+const G={land:RAW.land.map(l=>({male:!!l[0],pts:dec(l[1])})),bldg:RAW.bldg.map(b=>({h:b[0],pts:dec(b[1])})),
+  blocks:RAW.maleBlocks.map(b=>({h:b[0],rings:b.slice(1).map(dec)})),
+  roads:RAW.male.roads.map(r=>({w:r[0],pts:dec(r[1])})),open:RAW.male.open.map(o=>({pts:dec(o[1])}))};
+const area=p=>{let a=0;for(let i=0,j=p.length-1;i<p.length;j=i++)a+=(p[j][0]+p[i][0])*(p[j][1]-p[i][1]);return Math.abs(a/2)};
+for(const b of G.bldg)if(!b.h)b.h=area(b.pts)>700?24:area(b.pts)>200?14:7;
+// corridor
+const CP=[];for(let i=0;i<RAW.corridor.pts.length;i+=2)CP.push([RAW.corridor.pts[i],RAW.corridor.pts[i+1]]);
+const C={segs:[],stretches:[]};{let dist=0,bl=0;const be=RAW.corridor.bridgeEnd;
+  for(let i=0;i<CP.length-1;i++){const a=CP[i],b=CP[i+1],L=Math.hypot(b[0]-a[0],b[1]-a[1]),n=Math.max(1,Math.round(L/100));
+    for(let k=0;k<n;k++){C.segs.push({a:[a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n],b:[a[0]+(b[0]-a[0])*(k+1)/n,a[1]+(b[1]-a[1])*(k+1)/n],len:L/n,d0:dist,bridge:i<be});dist+=L/n}
+    if(i<be)bl=dist}
+  const hw=dist-bl;C.stretches=[['Bridge, Malé end',0,bl/3],['Bridge, middle span',bl/3,2*bl/3],['Bridge, Hulhulé end',2*bl/3,bl],['Highway, airport south',bl,bl+hw/3],['Highway, airport east',bl+hw/3,bl+2*hw/3],['Highway, into Hulhumalé',bl+2*hw/3,dist+1]];
+  for(const g of C.segs){const m=g.d0+g.len/2;g.st=C.stretches.findIndex(s=>m>=s[1]&&m<s[2])}}
+
+// ---------- solver domains ----------
+const U0=0.1;
+const DOM=[
+ {key:'male',name:'Malé',x0:-3200,y0:-4550,x1:-150,y1:-1760,dx:3.5,por:window.__WINDPOR??.35,kb:window.__WINDKB??.15,ct:.8,bs:.02},
+ {key:'hul',name:'Hulhulé and Hulhumalé',x0:-500,y0:-3700,x1:3500,y1:4450,dx:6,por:1,kb:0,ct:.8,bs:.02}];
+const TK=window.__WINDTEST||1;for(const d of DOM){d.dx*=TK;d.nx=Math.ceil((d.x1-d.x0)/d.dx);d.ny=Math.ceil((d.y1-d.y0)/d.dx)}
+function rasterize(d){
+  const c=document.createElement('canvas');c.width=d.nx;c.height=d.ny;const x=c.getContext('2d',{willReadFrequently:true});
+  const tf=()=>x.setTransform(1/d.dx,0,0,1/d.dx,-d.x0/d.dx,-d.y0/d.dx);
+  const poly=pts=>{x.beginPath();pts.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.closePath()};
+  x.setTransform(1,0,0,1,0,0);x.fillStyle='#fff';x.fillRect(0,0,d.nx,d.ny);tf();x.fillStyle='#000';
+  for(const L of G.land)if(L.male){poly(L.pts);x.fill()}
+  for(const b of G.bldg){poly(b.pts);x.fill()}
+  x.strokeStyle='#fff';x.lineCap='round';x.lineJoin='round';
+  for(const r of G.roads){x.lineWidth=Math.max(r.w,4.5);x.beginPath();r.pts.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.stroke()}
+  x.fillStyle='#fff';for(const o of G.open){poly(o.pts);x.fill()}
+  const sol=x.getImageData(0,0,d.nx,d.ny).data;
+  x.setTransform(1,0,0,1,0,0);x.fillStyle='#000';x.fillRect(0,0,d.nx,d.ny);tf();x.fillStyle='#fff';for(const L of G.land){poly(L.pts);x.fill()}
+  const lan=x.getImageData(0,0,d.nx,d.ny).data;
+  const m=new Uint8Array(d.nx*d.ny*4);d.land=new Uint8Array(d.nx*d.ny);d.solid=new Uint8Array(d.nx*d.ny);
+  for(let i=0;i<d.nx*d.ny;i++){const s=sol[i*4]<128,l=lan[i*4]>=128;m[i*4]=s?0:255;m[i*4+1]=l?255:0;m[i*4+3]=255;d.land[i]=l;d.solid[i]=s}
+  return m}
+
+// ---------- WebGL2 lattice Boltzmann ----------
+const glc=document.createElement('canvas');glc.width=glc.height=1;
+const gl=glc.getContext('webgl2',{antialias:false,depth:false});
+const VS=`#version 300 es
+in vec2 p;void main(){gl_Position=vec4(p,0,1);}`;
+const HEAD=`#version 300 es
+precision highp float;precision highp int;precision highp sampler2D;
+`;
+const STEP=HEAD+`uniform sampler2D T0,T1,T2,M;uniform vec2 U;uniform float tau0,cs,spw,init,por,kb,ct,bs,bw;uniform ivec2 N;
+layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;layout(location=2) out vec4 o2;
+const ivec2 E[9]=ivec2[9](ivec2(0,0),ivec2(1,0),ivec2(0,1),ivec2(-1,0),ivec2(0,-1),ivec2(1,1),ivec2(-1,1),ivec2(-1,-1),ivec2(1,-1));
+const float W[9]=float[9](4./9.,1./9.,1./9.,1./9.,1./9.,1./36.,1./36.,1./36.,1./36.);
+const int OP[9]=int[9](0,3,4,1,2,7,8,5,6);
+float feq(int i,float r,vec2 u){vec2 e=vec2(E[i]);float eu=dot(e,u);return W[i]*r*(1.+3.*eu+4.5*eu*eu-1.5*dot(u,u));}
+float getf(ivec2 q,int i){if(i<4)return texelFetch(T0,q,0)[i];if(i<8)return texelFetch(T1,q,0)[i-4];return texelFetch(T2,q,0).r;}
+bool solid(ivec2 q){return texelFetch(M,q,0).r<.5;}
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);float f[9];bool sp=solid(p);
+ bool wall=sp&&por>.99;
+ if(wall){o0=vec4(W[0],W[1],W[2],W[3]);o1=vec4(W[4],W[5],W[6],W[7]);o2=vec4(W[8],1.,0.,0.);return;}
+ // edges: upwind edges hold the open-sea wind; side and downwind edges let air leave freely
+ int dl=p.x,dr=N.x-1-p.x,db=p.y,dt=N.y-1-p.y;int dd=min(min(dl,dr),min(db,dt));
+ vec2 nrm=dd==dl?vec2(-1,0):dd==dr?vec2(1,0):dd==db?vec2(0,-1):vec2(0,1);
+ bool inflow=dot(nrm,U)<-.3*length(U);
+ vec2 ub=inflow||init>.5?U:texelFetch(T2,p,0).ba;
+ for(int i=0;i<9;i++){ivec2 q=p-E[i];
+  if(init>.5)f[i]=feq(i,1.,U);
+  else if(q.x<0||q.y<0||q.x>=N.x||q.y>=N.y)f[i]=feq(i,1.,ub);
+  else if(por>.99&&solid(q))f[i]=getf(p,OP[i]);   // solid walls: half-way bounce-back
+  else f[i]=getf(q,i);}
+ float r=0.;vec2 u=vec2(0);for(int i=0;i<9;i++){r+=f[i];u+=f[i]*vec2(E[i]);}u/=r;
+ if(!(r>.3&&r<3.)||length(u)>.35){r=1.;u=U;for(int i=0;i<9;i++)f[i]=feq(i,1.,U);}
+ vec2 uc=u;if(sp)u=mix(u,kb*U,por);   // blocks: near-solid, with a weak leak standing in for air over the roofs
+ else if(texelFetch(M,p,0).g>.5)u=mix(u,ct*U,bs);   // streets and open ground: dragged by the faster wind above the roofs
+ else u=mix(u,U,bw);   // open water: mixing with the wind above lets wakes and side jets die away, as they do in 3D
+ float fe[9];float pxx=0.,pyy=0.,pxy=0.;
+ for(int i=0;i<9;i++){fe[i]=feq(i,r,u);float e=f[i]-feq(i,r,uc);vec2 c=vec2(E[i]);pxx+=c.x*c.x*e;pyy+=c.y*c.y*e;pxy+=c.x*c.y*e;}
+ float Q=sqrt(pxx*pxx+pyy*pyy+2.*pxy*pxy);
+ float tau=.5*(tau0+sqrt(tau0*tau0+25.46*cs*cs*Q/r));   // Smagorinsky eddy viscosity
+ float sg=clamp(1.-float(dd)/spw,0.,1.);sg=sg*sg*.25;
+ vec2 ut=inflow?U:uc;
+ for(int i=0;i<9;i++){f[i]-=(f[i]-fe[i])/tau;f[i]=mix(f[i],feq(i,1.,ut),sg);}
+ o0=vec4(f[0],f[1],f[2],f[3]);o1=vec4(f[4],f[5],f[6],f[7]);o2=vec4(f[8],r,uc);}`;
+const AVG=HEAD+`uniform sampler2D T2,A,M;uniform float k;out vec4 o;
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);if(texelFetch(M,p,0).r<.5){o=vec4(0);return;}
+ vec2 u=texelFetch(T2,p,0).ba;o=mix(texelFetch(A,p,0),vec4(u,length(u),1.),k);}`;
+const HALF=HEAD+`uniform sampler2D A;uniform ivec2 N;out vec4 o;
+void main(){ivec2 p=ivec2(gl_FragCoord.xy)*2;vec4 s=vec4(0);for(int j=0;j<2;j++)for(int i=0;i<2;i++){ivec2 q=min(p+ivec2(i,j),N-1);s+=texelFetch(A,q,0);}
+ o=s.w>0.?vec4(s.xyz/s.w,s.w*.25):vec4(0);}`;
+const COL=HEAD+`uniform sampler2D A,M;uniform ivec2 N;uniform float scale,U0,nb;uniform vec3 S[6];uniform float SV[6];out vec4 o;
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec4 m=texelFetch(M,p,0);if(m.r<.5){o=vec4(0);return;}
+ vec4 a=texelFetch(A,p,0);if(a.w<.01){o=vec4(0);return;}float v=a.z/a.w/U0*scale;
+ vec3 c=S[0];for(int i=0;i<6;i++){if(float(i)>=nb)break;c=S[i];if(v<SV[i])break;}
+ int dd=min(min(p.x,p.y),min(N.x-1-p.x,N.y-1-p.y));
+ o=vec4(c,(m.g>.5?.82:.62)*smoothstep(20.,60.,float(dd)));}`;
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o}
+function prog(fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+ const u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name.replace('[0]','')]=gl.getUniformLocation(p,a.name)}return {p,u}}
+function tex(w,h,fmt,type,ifmt,data){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,ifmt,w,h,0,fmt,type,data||null);
+ for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);return t}
+function fbo(ts){const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);ts.forEach((t,i)=>gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,gl.TEXTURE_2D,t,0));gl.drawBuffers(ts.map((t,i)=>gl.COLOR_ATTACHMENT0+i));return f}
+let P;
+function setupGL(){
+  if(!gl||!gl.getExtension('EXT_color_buffer_float'))throw new Error('This browser has no WebGL2 float rendering, so the live solver cannot run. Try desktop Chrome, Edge or Firefox.');
+  P={step:prog(STEP),avg:prog(AVG),half:prog(HALF),col:prog(COL)};
+  const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  for(const d of DOM){const {nx,ny}=d;const F=()=>tex(nx,ny,gl.RGBA,gl.FLOAT,gl.RGBA32F);
+    d.M=tex(nx,ny,gl.RGBA,gl.UNSIGNED_BYTE,gl.RGBA8,rasterize(d));
+    d.S=[[F(),F(),F()],[F(),F(),F()]];d.SF=d.S.map(fbo);d.cur=0;d.A=[F(),F()];d.AF=d.A.map(t=>fbo([t]));d.ac=0;
+    d.hx=Math.ceil(nx/2);d.hy=Math.ceil(ny/2);d.H=tex(d.hx,d.hy,gl.RGBA,gl.FLOAT,gl.RGBA32F);d.HF=fbo([d.H]);
+    d.C=tex(nx,ny,gl.RGBA,gl.UNSIGNED_BYTE,gl.RGBA8);d.CF=fbo([d.C]);
+    d.cv=document.createElement('canvas');d.cv.width=nx;d.cv.height=ny;d.cx=d.cv.getContext('2d');d.img=d.cx.createImageData(nx,ny);d.cbuf=new Uint8Array(nx*ny*4);
+    d.half=new Float32Array(d.hx*d.hy*4);d.init=1;d.steps=0;d.settle=0;d.have=false}}
+const bindT=(pr,name,t,unit)=>{gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);gl.uniform1i(pr.u[name],unit)};
+function step(d,n,U){const pr=P.step;gl.useProgram(pr.p);gl.viewport(0,0,d.nx,d.ny);
+  gl.uniform2f(pr.u.U,U[0],U[1]);gl.uniform1f(pr.u.tau0,.505);gl.uniform1f(pr.u.cs,.2);gl.uniform1f(pr.u.spw,30);gl.uniform2i(pr.u.N,d.nx,d.ny);gl.uniform1f(pr.u.por,d.por);gl.uniform1f(pr.u.kb,d.kb);gl.uniform1f(pr.u.ct,d.ct);gl.uniform1f(pr.u.bs,window.__WINDBS??d.bs);gl.uniform1f(pr.u.bw,window.__WINDBW??.004);
+  for(let k=0;k<n;k++){const s=d.S[d.cur];gl.bindFramebuffer(gl.FRAMEBUFFER,d.SF[1-d.cur]);
+    bindT(pr,'T0',s[0],0);bindT(pr,'T1',s[1],1);bindT(pr,'T2',s[2],2);bindT(pr,'M',d.M,3);gl.uniform1f(pr.u.init,d.init);
+    gl.drawArrays(gl.TRIANGLES,0,3);d.cur=1-d.cur;d.init=0}d.steps+=n;d.settle+=n}
+function average(d,k){const pr=P.avg;gl.useProgram(pr.p);gl.viewport(0,0,d.nx,d.ny);gl.bindFramebuffer(gl.FRAMEBUFFER,d.AF[1-d.ac]);
+  bindT(pr,'T2',d.S[d.cur][2],0);bindT(pr,'A',d.A[d.ac],1);bindT(pr,'M',d.M,2);gl.uniform1f(pr.u.k,k);gl.drawArrays(gl.TRIANGLES,0,3);d.ac=1-d.ac}
+function scaleNow(){const s=cur();if(st.mode==='ratio')return [1,RATIO];return [(st.mode==='mean'?s.v:s.g)*3.6,BANDS]}
+function colour(d){const pr=P.col;gl.useProgram(pr.p);gl.viewport(0,0,d.nx,d.ny);gl.bindFramebuffer(gl.FRAMEBUFFER,d.CF);
+  const [scale,B]=scaleNow();bindT(pr,'A',d.A[d.ac],0);bindT(pr,'M',d.M,1);gl.uniform1f(pr.u.scale,scale);gl.uniform1f(pr.u.U0,U0);gl.uniform2i(pr.u.N,d.nx,d.ny);gl.uniform1f(pr.u.nb,B.length);
+  const cs=new Float32Array(18),sv=new Float32Array(6);B.forEach((b,i)=>{cs.set(hex(b[1]),i*3);sv[i]=b[0]});gl.uniform3fv(pr.u.S,cs);gl.uniform1fv(pr.u.SV,sv);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  readAsync(d,'c',d.nx,d.ny,gl.UNSIGNED_BYTE,d.cbuf,()=>{d.img.data.set(d.cbuf);d.cx.putImageData(d.img,0,0);pushCanvas(d)})}
+// read GPU results without stalling: copy into a pixel-pack buffer, then collect it a few frames later
+const PEND=[];
+function readAsync(d,key,w,h,type,target,done){if(d['busy_'+key])return;const b=d['pbo_'+key]||(d['pbo_'+key]=gl.createBuffer());
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER,b);gl.bufferData(gl.PIXEL_PACK_BUFFER,target.byteLength,gl.STREAM_READ);gl.readPixels(0,0,w,h,gl.RGBA,type,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  PEND.push({d,key,b,target,done,sync:gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)});d['busy_'+key]=true;gl.flush()}
+function pollReads(){for(let i=PEND.length-1;i>=0;i--){const q=PEND[i];const r=gl.clientWaitSync(q.sync,0,0);if(r===gl.TIMEOUT_EXPIRED)continue;
+  gl.deleteSync(q.sync);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,q.b);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,q.target);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  PEND.splice(i,1);q.d['busy_'+q.key]=false;q.done()}}
+// the map only re-uploads the colour overlay when it has changed
+function pushCanvas(d){const s=map.getSource('f_'+d.key);if(!s)return;s.play();map.triggerRepaint();map.once('render',()=>s.pause())}
+function halfRead(d){const pr=P.half;gl.useProgram(pr.p);gl.viewport(0,0,d.hx,d.hy);gl.bindFramebuffer(gl.FRAMEBUFFER,d.HF);bindT(pr,'A',d.A[d.ac],0);gl.uniform2i(pr.u.N,d.nx,d.ny);
+  gl.drawArrays(gl.TRIANGLES,0,3);readAsync(d,'h',d.hx,d.hy,gl.FLOAT,d.half,()=>{d.have=true;corrUpdate()})}
+function readCell(d,i,j){const o=new Float32Array(4);gl.bindFramebuffer(gl.FRAMEBUFFER,d.AF[d.ac]);gl.readPixels(i,j,1,1,gl.RGBA,gl.FLOAT,o);return o}
+function sample(x,y){for(const d of DOM){if(!d.have)continue;const i=Math.floor((x-d.x0)/d.dx/2),j=Math.floor((y-d.y0)/d.dx/2);if(i<0||j<0||i>=d.hx||j>=d.hy)continue;
+  const k=(j*d.hx+i)*4,h=d.half;if(h[k+3]<.25)return {solid:true,d};return {r:h[k+2]/U0,ux:h[k]/U0,uy:h[k+1]/U0,d}}return null}
+window.__windStats=()=>DOM.map(d=>{const a=[],sea=[];const h=d.half;for(let k=0;k<h.length;k+=4){if(h[k+3]<.5)continue;const i=(k/4)%d.hx,j=Math.floor(k/4/d.hx),c=Math.min(j*2,d.ny-1)*d.nx+Math.min(i*2,d.nx-1);(d.land[c]?a:sea).push(h[k+2]/U0)}
+  const q=(x,p)=>{x.sort((m,n)=>m-n);return x.length?+x[Math.floor(p*(x.length-1))].toFixed(2):0};return d.key+' land p10/50/90/99 '+[.1,.5,.9,.99].map(p=>q(a,p))+' | sea p50/99 '+[.5,.99].map(p=>q(sea,p))});
+
+// ---------- map ----------
+const SAT={type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community'};
+const map=new maplibregl.Map({container:'map',style:{version:8,sources:{sat:SAT},layers:[{id:'bg',type:'background',paint:{'background-color':'#0d2a31'}},{id:'sat',type:'raster',source:'sat',paint:{'raster-brightness-max':.82,'raster-saturation':-.15}}]},
+  center:LL(300,-300),zoom:12.85,pitch:45,bearing:-18,maxPitch:70,attributionControl:{compact:true},antialias:true});
+map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
+const VIEWS={all:{c:[300,-300],z:12.85,p:45,b:-18},male:{c:[-1650,-3420],z:15.1,p:55,b:-10},bridge:{c:[-250,-3550],z:15.2,p:55,b:20},hwy:{c:[1050,-1900],z:14.4,p:55,b:-25},hul:{c:[1900,1300],z:14.3,p:55,b:-22}};
+const go=k=>{const v=VIEWS[k];map.flyTo({center:LL(...v.c),zoom:v.z,pitch:v.p,bearing:v.b,duration:1600})};
+const ring=pts=>{const r=pts.map(p=>LL(p[0],p[1]));if(r.length&&(r[0][0]!==r.at(-1)[0]||r[0][1]!==r.at(-1)[1]))r.push(r[0]);return r};
+function buildingsGeo(){const f=[];for(const b of G.bldg)f.push({type:'Feature',properties:{h:b.h},geometry:{type:'Polygon',coordinates:[ring(b.pts)]}});
+  for(const b of G.blocks)f.push({type:'Feature',properties:{h:b.h},geometry:{type:'Polygon',coordinates:b.rings.map(ring)}});return {type:'FeatureCollection',features:f}}
+function corrGeo(){return {type:'FeatureCollection',features:C.segs.map(g=>({type:'Feature',properties:{c:g.col||'#888'},geometry:{type:'LineString',coordinates:[LL(...g.a),LL(...g.b)]}}))}}
+const LABELS=[['Malé',-1700,-3420],['Hulhulé',600,-1900],['Hulhumalé',1950,900],['Sinamalé Bridge',-250,-3640],['Hulhumalé Phase 2',2350,3700],['Velana airport',650,-1100]];
+function addLayers(){
+  // canvas row 0 is the south edge, so the corners go SW, SE, NE, NW
+  for(const d of DOM){const N=d.y0+d.ny*d.dx,E=d.x0+d.nx*d.dx;
+    map.addSource('f_'+d.key,{type:'canvas',canvas:d.cv,animate:false,coordinates:[LL(d.x0,d.y0),LL(E,d.y0),LL(E,N),LL(d.x0,N)]});
+    map.addLayer({id:'f_'+d.key,type:'raster',source:'f_'+d.key,paint:{'raster-opacity':.9,'raster-resampling':'linear','raster-fade-duration':0}})}
+  map.addSource('corr',{type:'geojson',data:corrGeo()});
+  map.addLayer({id:'corr-case',type:'line',source:'corr',paint:{'line-color':'#0a1a1e','line-width':['interpolate',['linear'],['zoom'],12,5,16,14]},layout:{'line-cap':'round'}});
+  map.addLayer({id:'corr',type:'line',source:'corr',paint:{'line-color':['get','c'],'line-width':['interpolate',['linear'],['zoom'],12,3,16,9]},layout:{'line-cap':'round'}});
+  map.addSource('bld',{type:'geojson',data:buildingsGeo()});
+  map.addLayer({id:'bld',type:'fill-extrusion',source:'bld',paint:{'fill-extrusion-color':'#e4e7e6','fill-extrusion-height':['get','h'],'fill-extrusion-base':0,'fill-extrusion-opacity':.9,'fill-extrusion-vertical-gradient':true}});
+  for(const [t,x,y] of LABELS){const el=document.createElement('div');el.className='lab';el.textContent=t;new maplibregl.Marker({element:el}).setLngLat(LL(x,y)).addTo(map)}
+  setBg()}
+function setBg(){if(map.getLayer('sat'))map.setLayoutProperty('sat','visibility',st.bg==='sat'?'visible':'none')}
+
+// ---------- particles (screen space, follow the solver field) ----------
+const cp=$('parts'),xp=cp.getContext('2d');let dpr=1;
+function sizeParts(){dpr=Math.min(2,devicePixelRatio||1);const r=$('map').getBoundingClientRect();cp.width=r.width*dpr;cp.height=r.height*dpr;clearParts()}
+function clearParts(){xp.setTransform(1,0,0,1,0,0);xp.clearRect(0,0,cp.width,cp.height)}
+const PT=Array.from({length:1800},()=>({x:0,y:0,life:0}));
+function spawn(p){const b=map.getBounds();for(let t=0;t<12;t++){const d=Math.random()<.45?DOM[0]:DOM[1];const i=Math.floor(Math.random()*d.nx),j=Math.floor(Math.random()*d.ny),k=j*d.nx+i;
+  if(d.solid[k])continue;if(!d.land[k]&&Math.random()>.25)continue;const x=d.x0+(i+.5)*d.dx,y=d.y0+(j+.5)*d.dx;const ll=LL(x,y);if(!b.contains(ll))continue;p.x=x;p.y=y;p.life=1.5+Math.random()*3;return}p.life=0}
+function moveParts(dt,V){const W=cp.width/dpr,H=cp.height/dpr;xp.setTransform(dpr,0,0,dpr,0,0);xp.globalCompositeOperation='destination-out';xp.fillStyle=`rgba(0,0,0,${Math.min(1,dt*3)})`;xp.fillRect(0,0,W,H);
+  xp.globalCompositeOperation='source-over';xp.strokeStyle='rgba(255,255,255,.7)';xp.lineWidth=1;xp.beginPath();
+  const mpp=156543*Math.cos(LAT0*Math.PI/180)/Math.pow(2,map.getZoom());const k=dt*Math.max(4,V)*4*mpp;
+  for(const p of PT){if(p.life<=0){spawn(p);continue}const s=sample(p.x,p.y);if(!s||s.solid){p.life=0;continue}
+    const a=map.project(LL(p.x,p.y));p.x+=s.ux*k;p.y+=s.uy*k;p.life-=dt;const b=map.project(LL(p.x,p.y));
+    if(b.x<0||b.y<0||b.x>W||b.y>H){p.life=0;continue}xp.moveTo(a.x,a.y);xp.lineTo(b.x,b.y)}xp.stroke()}
+map.on('movestart',clearParts);map.on('resize',sizeParts);
+
+// ---------- sidebar ----------
+function legend(){const r=st.mode==='ratio';const B=r?RATIO:BANDS;const c=UNITS[st.unit][0]/3.6;let lo=0;
+  $('legend').innerHTML=`<b>${r?'Street wind vs open sea':(st.mode==='gust'?'Street-level gust, ':'Street-level mean wind, ')+UNITS[st.unit][1]}</b>`+B.map(b=>{const t=r?(b[0]>99?`> ${lo}×`:`< ${b[0]}×`):(b[0]>999?`${Math.round(lo*c)}+`:`${Math.round(lo*c)}–${Math.round(b[0]*c)}`);lo=b[0];return `<div><i style="background:${b[1]}"></i><span class="r">${t}</span><span>${b[2]}</span></div>`}).join('')}
+function drawChart(){const sv=$('chart'),W=sv.clientWidth,H=sv.clientHeight;if(!W)return;const ml=28,mr=4,mt=18,mb=18;let mx=0;
+  for(const k in FC.m)for(let h=0;h<NH;h++){const g=FC.m[k][1][h]??(FC.m[k][0][h]!=null?FC.m[k][0][h]*1.4:null);if(g!=null)mx=Math.max(mx,g)}
+  const cv=UNITS[st.unit][0],top=Math.ceil(mx*cv/20)*20||20;const X=h=>ml+(W-ml-mr)*h/(NH-1),Y=v=>mt+(H-mt-mb)*(1-v*cv/top);
+  const line=(f,a)=>{let d='',pen=false;for(let h=0;h<NH;h++){const v=f(h);if(v==null||isNaN(v)){pen=false;continue}d+=(pen?'L':'M')+X(h).toFixed(1)+' '+Y(v).toFixed(1);pen=true}return `<path d="${d}" fill="none" ${a}/>`};
+  let s='';for(let v=0;v<=top;v+=20)s+=`<line x1="${ml}" x2="${W-mr}" y1="${Y(v/cv)}" y2="${Y(v/cv)}" stroke="#93aeaa" opacity=".18"/><text x="${ml-4}" y="${Y(v/cv)+4}" text-anchor="end" font-size="10" fill="#93aeaa">${v}</text>`;
+  for(let h=0;h<NH;h+=24)s+=`<line x1="${X(h)}" x2="${X(h)}" y1="${mt}" y2="${H-mb}" stroke="#93aeaa" opacity=".18"/><text x="${X(h)+2}" y="${H-4}" font-size="10" fill="#93aeaa">${tLabel(h).split(',')[0]}</text>`;
+  for(const k in FC.m)s+=line(h=>FC.m[k][1][h]??(FC.m[k][0][h]!=null?FC.m[k][0][h]*1.4:null),'stroke="#93aeaa" stroke-opacity=".3" stroke-width="1"');
+  s+=line(h=>series(st.model,h)?.g,'stroke="#2bb3a6" stroke-width="2"');s+=line(h=>series(st.model,h)?.v,'stroke="#fff" stroke-width="2"');
+  for(let h=0;h<NH;h+=6){const q=series(st.model,h);if(!q)continue;s+=`<path d="M0 -5 L3.5 4 L0 2 L-3.5 4Z" fill="#e8f1ef" transform="translate(${X(h)},8) rotate(${q.d+180})"/>`}
+  s+=`<line x1="${X(st.hour)}" x2="${X(st.hour)}" y1="${mt}" y2="${H-mb}" stroke="#ff6f59" stroke-width="2"/>`;
+  sv.innerHTML=s;sv.onclick=e=>{const r=sv.getBoundingClientRect();setHour(Math.round((e.clientX-r.left-ml)/(W-ml-mr)*(NH-1)))}}
+function modelTable(){$('mtab').innerHTML=MODELS.map(([k,n])=>{const s=series(k,st.hour);return `<tr data-k="${k}" class="${k===st.model?'sel':''}"><td>${esc(n)}</td><td class="n">${s?Math.round(s.d)+'° '+dname(s.d):'–'}</td><td class="n">${s?fmt(s.v):'–'}</td><td class="n">${s?fmt(s.g)+(s.est?'*':''):'–'}</td></tr>`}).join('')}
+$('mtab').addEventListener('click',e=>{const tr=e.target.closest('tr');if(!tr)return;st.model=tr.dataset.k;$('model').value=st.model;save();refresh()});
+function floors(){const s=cur();$('ftab').innerHTML=[1,3,5,8,10,15,20,25].map(f=>{const h=f*3.2+1.5,a=Math.pow(h/10,.11),b=Math.pow(h/10,.25);return `<tr><td>${f} <span class="mute small">(${h.toFixed(0)} m)</span></td><td class="n">${fmt(s.v*a)} / ${fmt(s.g*a)}</td><td class="n">${fmt(s.v*b)} / ${fmt(s.g*b)}</td></tr>`}).join('')}
+function corrUpdate(){const s=cur();if(!s)return;const to=(s.d+180)*Math.PI/180,wx=Math.sin(to),wy=Math.cos(to),hf=Math.pow(15/10,.11);
+  for(const g of C.segs){let r=hf;if(!g.bridge){const mx=(g.a[0]+g.b[0])/2,my=(g.a[1]+g.b[1])/2;const q=sample(mx,my)||{};r=q.r??1}
+    const hx=(g.b[0]-g.a[0])/g.len,hy=(g.b[1]-g.a[1])/g.len;g.cg=r*s.g*Math.abs(wx*hy-wy*hx);g.col=CROSS.find(b=>g.cg*3.6<b[0])[1]}
+  $('ctab').innerHTML=C.stretches.map((n,i)=>{const ss=C.segs.filter(g=>g.st===i);const cg=Math.max(...ss.map(g=>g.cg));const b=CROSS.find(x=>cg*3.6<x[0]);return `<tr><td>${esc(n[0])}</td><td class="n">${fu(cg)}</td><td><span class="chip" style="background:${b[1]}"></span>${b[2]}</td></tr>`}).join('');
+  if(map.getSource('corr'))map.getSource('corr').setData(corrGeo())}
+let lastDir=null;
+function refresh(){const s=cur();if(!s)return;$('hour').value=st.hour;$('when').textContent=tLabel(st.hour,true);
+  const mn=MODELS.find(m=>m[0]===st.model)[1];$('summary').textContent=`${mn}: from ${Math.round(s.d)}° ${dname(s.d)}, ${fu(s.v)} mean, ${fu(s.g)} gust${s.est?' (estimated)':''} · forecast ${FC.label}`;
+  if(lastDir==null||Math.abs(((s.d-lastDir+540)%360)-180)>2){lastDir=s.d;for(const d of DOM)d.settle=0}
+  for(const [id,k] of [['unitSeg','unit'],['modeSeg','mode'],['bgSeg','bg']])$(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===st[k])));
+  legend();drawChart();modelTable();floors();corrUpdate();recolour=true}
+function setHour(h){st.hour=Math.max(0,Math.min(NH-1,h));refresh()}
+const segs=(id,k,fn)=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(k){st[k]=b.dataset.v;save()}fn(b.dataset.v);refresh()});
+segs('unitSeg','unit',()=>{});segs('modeSeg','mode',()=>{});segs('bgSeg','bg',setBg);segs('goSeg',null,go);
+$('model').innerHTML=MODELS.map(m=>`<option value="${m[0]}">${esc(m[1])}</option>`).join('');$('model').onchange=e=>{st.model=e.target.value;save();refresh()};
+$('hour').addEventListener('input',e=>setHour(+e.target.value));
+let playT=null;$('play').onclick=()=>{if(playT){clearInterval(playT);playT=null;$('play').textContent='Play'}else{playT=setInterval(()=>setHour(st.hour+1>=NH?0:st.hour+1),1500);$('play').textContent='Pause'}};
+new ResizeObserver(drawChart).observe($('chart'));
+try{if(!localStorage.getItem('mlewind2-ok'))$('intro').hidden=false}catch(e){$('intro').hidden=false}
+$('ok').onclick=()=>{$('intro').hidden=true;try{localStorage.setItem('mlewind2-ok','1')}catch(e){}};
+
+// click readout
+map.on('click',e=>{const [x,y]=XY(e.lngLat.lng,e.lngLat.lat);const s=cur();let html='Outside the simulated areas: open-sea wind applies here.';
+  for(const d of DOM){const i=Math.floor((x-d.x0)/d.dx),j=Math.floor((y-d.y0)/d.dx);if(i<0||j<0||i>=d.nx||j>=d.ny)continue;
+    if(d.solid[j*d.nx+i]){html=`Inside a building or block (${esc(d.name)}).`;break}
+    const c=readCell(d,i,j);if(c[3]<.01){html='Still settling, try again in a moment.';break}const r=c[2]/c[3]/U0;
+    html=`<b>${fu(r*s.v)} mean · ${fu(r*s.g)} gust</b><br>${r>=1?'Speeds up to':'Sheltered to'} ${(r*100).toFixed(0)}% of the open-sea wind<br><span style="color:#93aeaa">${esc(d.name)}, ${d.land[j*d.nx+i]?'on land':'over water'}</span>`;break}
+  new maplibregl.Popup({closeButton:true,maxWidth:'260px'}).setLngLat(e.lngLat).setHTML(html).addTo(map)});
+
+// ---------- main loop ----------
+let recolour=true,frame=0,nsteps=4,lt=performance.now(),ft=16,ready=false,moving=false,lastRec=0;
+map.on('movestart',()=>{moving=true});map.on('moveend',()=>{moving=false});
+function loop(t){const dt=Math.min(.1,(t-lt)/1000);lt=t;ft=ft*.9+dt*1000*.1;
+  const s=cur();if(s&&ready){const to=(s.d+180)*Math.PI/180,U=[U0*Math.sin(to),U0*Math.cos(to)];
+    pollReads();
+    const settled=Math.min(...DOM.map(d=>d.settle/(1.2*Math.max(d.nx,d.ny)/U0)))>=1;
+    const cap=moving?1:settled?6:20;   // fewer solver steps while panning, and once the flow has settled
+    if(ft<18)nsteps=Math.min(cap,nsteps+1);else if(ft>24)nsteps=Math.max(1,nsteps-2);nsteps=Math.min(nsteps,cap);
+    for(const d of DOM){step(d,nsteps,U);average(d,d.steps<=nsteps?1:.03)}
+    frame++;if((!moving&&t-lastRec>1500)||recolour){lastRec=t;for(const d of DOM){colour(d);halfRead(d)}recolour=false;
+      const need=Math.min(...DOM.map(d=>d.settle/(1.2*Math.max(d.nx,d.ny)/U0)));const rate=Math.round(nsteps/(ft/1000));
+      status(need<1?`Wind settling around the buildings… ${Math.round(need*100)}%`:`Solver running · ${rate} steps/s · Malé ${DOM[0].nx}×${DOM[0].ny} at ${DOM[0].dx} m · Hulhumalé ${DOM[1].nx}×${DOM[1].ny} at ${DOM[1].dx} m`)}
+    moveParts(dt,s.v)}
+  requestAnimationFrame(loop)}
+
+map.on('load',async()=>{
+  status('Building the solver grids…');await new Promise(r=>setTimeout(r,20));
+  try{setupGL()}catch(e){status(e.message);return}
+  for(const d of DOM){colour(d)}addLayers();sizeParts();
+  st.hour=window.__WINDHOUR??nowIdx();if(window.__WINDVIEW){const v=VIEWS[window.__WINDVIEW];map.jumpTo({center:LL(...v.c),zoom:v.z,pitch:v.p,bearing:v.b})}$('model').value=st.model;refresh();ready=true;requestAnimationFrame(loop);
+  // live forecast refresh where the browser can reach Open-Meteo; the saved copy is used otherwise
+  try{const ids=Object.keys(FC.m);const ctl=new AbortController();setTimeout(()=>ctl.abort(),6000);
+    const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=4.195&longitude=73.525&hourly=wind_speed_10m,wind_gusts_10m,wind_direction_10m&wind_speed_unit=ms&timezone=Indian%2FMaldives&forecast_days=6&models='+ids.join(','),{signal:ctl.signal});
+    if(r.ok){const j=await r.json(),h=j.hourly;if(h&&h.time&&h.time.length){const m={};for(const k of ids)m[k]=['wind_speed_10m','wind_gusts_10m','wind_direction_10m'].map(v=>h[v+'_'+k]||h.time.map(()=>null));
+      const n=new Date(Date.now()+5*3.6e6);setFC({t0:h.time[0],n:h.time.length,m,fetched:new Date().toISOString()},`live, fetched ${String(n.getUTCHours()).padStart(2,'0')}:${String(n.getUTCMinutes()).padStart(2,'0')}`);
+      if(window.__WINDHOUR==null)st.hour=nowIdx();refresh()}}}catch(e){}
+});
+status('Loading the map…');
+}
+</script>
+</body>
+</html>
