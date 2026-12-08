@@ -232,15 +232,16 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy);float f[9];bool sp=solid(p);
  float r=0.;vec2 u=vec2(0);for(int i=0;i<9;i++){r+=f[i];u+=f[i]*vec2(E[i]);}u/=r;
  if(!(r>.3&&r<3.)||length(u)>.35){r=1.;u=U;for(int i=0;i<9;i++)f[i]=feq(i,1.,U);}
  vec2 uc=u;if(sp)u=mix(u,kb*U,por);   // blocks: near-solid, with a weak leak standing in for air over the roofs
- else if(texelFetch(M,p,0).g>.5)u=mix(u,ct*U,bs);   // streets and open ground: dragged by the faster wind above the roofs
- else u=mix(u,U,bw);   // open water: mixing with the wind above lets wakes and side jets die away, as they do in 3D
+ // exchange with the layer above: streets and open ground swap air (mass and momentum) with the wind over the roofs,
+ // open water with the open-sea wind, so air can drop into enclosed spaces and wakes and side jets die away as in 3D
+ bool lnd=texelFetch(M,p,0).g>.5;float ex=sp?0.:lnd?bs:bw;vec2 ua=lnd?ct*U:U;
  float fe[9];float pxx=0.,pyy=0.,pxy=0.;
  for(int i=0;i<9;i++){fe[i]=feq(i,r,u);float e=f[i]-feq(i,r,uc);vec2 c=vec2(E[i]);pxx+=c.x*c.x*e;pyy+=c.y*c.y*e;pxy+=c.x*c.y*e;}
  float Q=sqrt(pxx*pxx+pyy*pyy+2.*pxy*pxy);
  float tau=.5*(tau0+sqrt(tau0*tau0+25.46*cs*cs*Q/r));   // Smagorinsky eddy viscosity
  float sg=clamp(1.-float(dd)/spw,0.,1.);sg=sg*sg*.25;
  vec2 ut=inflow?U:uc;
- for(int i=0;i<9;i++){f[i]-=(f[i]-fe[i])/tau;f[i]=mix(f[i],feq(i,1.,ut),sg);}
+ for(int i=0;i<9;i++){f[i]-=(f[i]-fe[i])/tau;f[i]=mix(f[i],feq(i,1.,ua),ex);f[i]=mix(f[i],feq(i,1.,ut),sg);}
  o0=vec4(f[0],f[1],f[2],f[3]);o1=vec4(f[4],f[5],f[6],f[7]);o2=vec4(f[8],r,uc);}`;
 const AVG=HEAD+`uniform sampler2D T2,A,M;uniform float k;out vec4 o;
 void main(){ivec2 p=ivec2(gl_FragCoord.xy);if(texelFetch(M,p,0).r<.5){o=vec4(0);return;}
