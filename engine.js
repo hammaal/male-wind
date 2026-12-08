@@ -267,7 +267,7 @@ function sim3d(g) {
 }
 
 // Street-level pull targets for the Malé grid from the 3D result: open water and open ground follow the 3D wind at 10 m,
-// streets follow 80% of the 3D wind at about twice the block height (35 m), which drives the air in street canyons. Returns RGBA32F data (ux, uy, pull, 0) per cell.
+// streets follow the 3D wind at about twice the block height (35 m), which drives the air in street canyons. Returns RGBA32F data (ux, uy, pull, 0) per cell.
 function nestedTargets(g, ras, s3) {
   const L0 = s3.layer(0), L1 = s3.layer(Math.min(1, s3.NZ - 1)), Lr = s3.layer(Math.min(Math.round(35 / s3.dx - .5), s3.NZ - 1));
   const out = new Float32Array(g.NX * g.NY * 4);
@@ -286,7 +286,7 @@ function nestedTargets(g, ras, s3) {
     const inMale = ras.land[c] && wx < -600;   // Malé's streets (other land here is open ground)
     const v = inMale ? samp([Lr], wx, wy) : (samp([L0, L1], wx, wy) || samp([Lr], wx, wy));
     if (!v) continue;
-    const k = c * 4; if (inMale) { out[k] = .8 * v[0]; out[k + 1] = .8 * v[1]; out[k + 2] = .02; } else { out[k] = v[0]; out[k + 1] = v[1]; out[k + 2] = .01; }
+    const k = c * 4; if (inMale) { out[k] = v[0]; out[k + 1] = v[1]; out[k + 2] = .02; } else { out[k] = v[0]; out[k + 1] = v[1]; out[k + 2] = .01; }
   }
   return out;
 }
